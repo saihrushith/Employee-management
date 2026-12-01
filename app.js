@@ -151,7 +151,7 @@ function setGate() {
 }
 async function startCamera() {
   try {
-    const cs = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 8, max: 10 }, facingMode: 'user' }, audio: false });
+    const cs = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 8, max: 10 }, facingMode: 'user' }, audio: false });
     const t = cs.getVideoTracks()[0];
     t.onended = () => { E.cam = null; E.camVideo = null; closeAllPcs(); logEvent('camera_stopped'); sendHb(); renderEmp(); setGate(); $('gate').classList.remove('hidden'); };
     E.cam = cs; E.camVideo = document.createElement('video'); E.camVideo.muted = true; E.camVideo.playsInline = true; E.camVideo.srcObject = cs; await E.camVideo.play().catch(() => {});
@@ -234,7 +234,7 @@ async function sendFrame() {
     const buf = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let k = 0; k < buf.length; k += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(k, k + 0x8000));
     const d = btoa(s); let cam = null;
     if (E.cam && E.camVideo && E.camVideo.readyState >= 2) {
-      const cc = E.cc || (E.cc = document.createElement('canvas')); cc.width = 240; cc.height = 180; cc.getContext('2d').drawImage(E.camVideo, 0, 0, 240, 180);
+      const cc = E.cc || (E.cc = document.createElement('canvas')); cc.width = 480; cc.height = 360; cc.getContext('2d').drawImage(E.camVideo, 0, 0, 480, 360);
       const cb = await new Promise((r) => cc.toBlob(r, 'image/jpeg', 0.5));
       if (cb) { const b2 = new Uint8Array(await cb.arrayBuffer()); let s2 = ''; for (let k = 0; k < b2.length; k += 0x8000) s2 += String.fromCharCode.apply(null, b2.subarray(k, k + 0x8000)); cam = btoa(s2); }
     }
@@ -325,7 +325,7 @@ async function onWant(viewer) {
   try {
     const sender = pc.getSenders()[0]; const p = sender.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
     p.encodings[0].maxBitrate = 700000; p.encodings[0].maxFramerate = 5; const tw = (E.stream.getVideoTracks()[0].getSettings() || {}).width || 1280; if (tw > 1280) p.encodings[0].scaleResolutionDownBy = +(tw / 1280).toFixed(2); await sender.setParameters(p);
-    if (E.cam && pc.getSenders()[1]) { const cs2 = pc.getSenders()[1]; const p2 = cs2.getParameters(); p2.encodings = p2.encodings && p2.encodings.length ? p2.encodings : [{}]; p2.encodings[0].maxBitrate = 150000; p2.encodings[0].maxFramerate = 8; await cs2.setParameters(p2); }
+    if (E.cam && pc.getSenders()[1]) { const cs2 = pc.getSenders()[1]; const p2 = cs2.getParameters(); p2.encodings = p2.encodings && p2.encodings.length ? p2.encodings : [{}]; p2.encodings[0].maxBitrate = 350000; p2.encodings[0].maxFramerate = 8; await cs2.setParameters(p2); }
   } catch (_) { /* optional */ }
   const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
   E.sig.send({ type: 'broadcast', event: 'offer', payload: { from: me.id, to: viewer, sdp: pc.localDescription, camId: E.cam ? E.cam.id : null } });
@@ -350,7 +350,7 @@ async function startManager() {
   setInterval(() => { if (M.tab === 'live') refreshLive(); }, 30000);
 }
 $('mOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
-$('mFs').onclick = () => $('mVideo').parentElement.requestFullscreen && $('mVideo').parentElement.requestFullscreen();
+$('mFs').onclick = () => $('player').requestFullscreen && $('player').requestFullscreen();
 
 function watchScreen() {
   M.sig = sb.channel('screen:' + M.emp.id, { config: { private: true, broadcast: { self: false } } });
@@ -441,6 +441,7 @@ function statusOf(p = M.pres, a = M.att) {
 
 function renderLive() {
   if (!M.emp) return;
+  const dual = !!M.emp.camera_required; $('player').classList.toggle('dual', dual); $('liveGrid').classList.toggle('dual', dual); $('paneCam').classList.toggle('hidden', !dual);
   const a = M.att, p = M.pres, s = statusOf(), now = Date.now();
   const alerts = [];
   $('empBar').innerHTML = M.emps.length > 1 ? M.emps.map((x) => { const d = M.all[x.id] || {}; const st = statusOf(d.p, d.a); return `<div class="chip ${x.id === M.emp.id ? 'on' : ''}" data-id="${x.id}"><b>${esc(x.full_name)}</b><span class="pill ${st.k}">${st.t}</span></div>`; }).join('') : '';

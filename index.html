@@ -45,15 +45,20 @@ header.top .sp{flex:1}
 .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
 .live{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:14px}
 @media(max-width:900px){.live{grid-template-columns:1fr}}
-.player{position:relative;background:#000;border-radius:var(--r);overflow:hidden;aspect-ratio:16/9;border:1px solid var(--line)}
-.player video{width:100%;height:100%;object-fit:contain;background:#000}
-.chip{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;display:flex;gap:8px;align-items:center}
-.chip.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.player .cam{position:absolute;right:10px;bottom:10px;left:auto;top:auto;inset:auto 10px 10px auto;width:22%;max-width:260px;height:auto;aspect-ratio:4/3;object-fit:cover;border:2px solid var(--line);border-radius:10px;background:#000;z-index:3}
-.player img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-.player .badge{position:absolute;top:10px;left:10px}
+.player{position:relative;background:#000;border-radius:var(--r);overflow:hidden;aspect-ratio:16/9;border:1px solid var(--line);display:grid;grid-template-columns:1fr}
+.player .pane{position:relative;min-height:0;background:#000}
+.player .pane video,.player .pane img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .player .msg{position:absolute;inset:0;display:grid;place-items:center;color:#9aa7b8;text-align:center;padding:20px}
-.player .fs{position:absolute;right:10px;top:10px}
+.player .plabel{position:absolute;left:10px;bottom:10px;z-index:3;background:#000a;color:#cfd8e3;font-size:12px;padding:2px 8px;border-radius:6px;display:none}
+.player.dual{aspect-ratio:auto;grid-template-columns:1fr 1fr;gap:4px;background:var(--line)}
+.player.dual .pane{aspect-ratio:16/9}
+.player.dual .plabel{display:block}
+#mDiag{position:absolute;left:10px;bottom:10px;z-index:4;width:auto}
+.player.dual #mDiag{left:auto;right:10px}
+.player.dual .plabel{left:10px;bottom:10px}
+.live.dual{grid-template-columns:1fr}
+.player .badge{position:absolute;top:10px;left:10px;z-index:4}
+.player .fs{position:absolute;right:10px;top:10px;z-index:4}
 table{width:100%;border-collapse:collapse}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.4px}
@@ -164,17 +169,24 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
 
     <div id="t-live">
       <div class="grid tiles" id="mTiles" style="margin-bottom:14px"></div>
-      <div class="live">
+      <div class="live" id="liveGrid">
         <div>
-          <div class="player">
-            <video id="mVideo" autoplay playsinline muted></video>
-            <img id="mFrame" class="hidden" alt="">
-            <video id="mCam" class="cam hidden" autoplay playsinline muted></video>
-            <img id="mCamFrame" class="cam hidden" alt="">
+          <div class="player" id="player">
+            <div class="pane" id="paneScreen">
+              <div class="msg" id="mMsg">Video streams only while this Live tab is open. Connecting to the employee's screen…</div>
+              <video id="mVideo" autoplay playsinline muted></video>
+              <img id="mFrame" class="hidden" alt="">
+              <span class="plabel">Screen</span>
+            </div>
+            <div class="pane hidden" id="paneCam">
+              <div class="msg" id="mCamMsg">Waiting for the camera…</div>
+              <video id="mCam" class="hidden" autoplay playsinline muted></video>
+              <img id="mCamFrame" class="hidden" alt="">
+              <span class="plabel">Camera</span>
+            </div>
             <span class="badge pill offline" id="mBadge">Waiting</span>
             <button class="fs ghost" id="mFs">Fullscreen</button>
-            <button class="ghost" id="mDiag" style="position:absolute;left:10px;bottom:10px;z-index:2">Diagnose connection</button>
-            <div class="msg" id="mMsg">Video streams only while this Live tab is open. Connecting to the employee's screen…</div>
+            <button class="ghost" id="mDiag">Diagnose connection</button>
           </div>
           <div id="diagOut" class="card hidden" style="margin-top:14px"></div>
           <div class="card" style="margin-top:14px">
