@@ -99,11 +99,13 @@ async function pairInfo(pc) {
 }
 
 /* ============================== EMPLOYEE ============================== */
+// the database client only sends a request when its result is awaited, so fire-and-forget calls must be started explicitly
+const logEvent = (kind, detail) => { sb.rpc('rpc_event', { p_kind: kind, p_detail: detail || null }).then(() => {}, () => {}); };
 const E = { att: null, stream: null, video: null, cv: null, ctx: null, prev: null, lastAct: Date.now(), state: 'active',
-  lunchStart: null, sid: null, capFast: null, encoding: false, lastWant: new Map(), frameViewers: new Map(), lastFrame: 0, fc: null, loggingOut: false, change: 0, sig: null, pcs: new Map(), ice: new Map(), lastHb: 0, worker: null, idleSince: null };
+  lunchStart: null, sid: null, cam: null, camVideo: null, cc: null, capFast: null, encoding: false, lastWant: new Map(), frameViewers: new Map(), lastFrame: 0, fc: null, loggingOut: false, change: 0, sig: null, pcs: new Map(), ice: new Map(), lastHb: 0, worker: null, idleSince: null };
 
 async function startEmployee() {
-  $('eName').textContent = me.full_name;
+  $('eName').textContent = me.full_name; setGate();
   const { data: cfg } = await sb.from('settings').select('idle_minutes').eq('id', 1).single();
   if (cfg) CFG.idleMs = cfg.idle_minutes * 60 * 1000;
   const { data: att, error } = await sb.rpc('rpc_login');
@@ -140,8 +142,31 @@ $('wlSave').onclick = async () => {
 };
 
 /* ---- screen share (entire monitor only) ---- */
+function setGate() {
+  const req = !!(me && me.camera_required);
+  $('gateTitle').textContent = req ? 'Turn on your camera and share your entire screen to start work' : 'Share your entire screen to start work';
+  $('gateCamNote').classList.toggle('hidden', !req);
+  $('gateBtn').textContent = req ? 'Turn on camera and share screen' : 'Share entire screen';
+  $('eCam').classList.toggle('hidden', !req);
+}
+async function startCamera() {
+  try {
+    const cs = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 8, max: 10 }, facingMode: 'user' }, audio: false });
+    const t = cs.getVideoTracks()[0];
+    t.onended = () => { E.cam = null; E.camVideo = null; closeAllPcs(); logEvent('camera_stopped'); sendHb(); renderEmp(); setGate(); $('gate').classList.remove('hidden'); };
+    E.cam = cs; E.camVideo = document.createElement('video'); E.camVideo.muted = true; E.camVideo.playsInline = true; E.camVideo.srcObject = cs; await E.camVideo.play().catch(() => {});
+    logEvent('camera_started');
+    return true;
+  } catch (e) {
+    $('gateErr').textContent = 'Your camera is required for your account. Click "Allow" when the browser asks, or click the camera/lock icon in the address bar, allow the camera, then try again. (No camera found? Tell your manager.)';
+    logEvent('camera_denied', String((e && e.name) || e));
+    return false;
+  }
+}
 async function startShare() {
   $('gateErr').textContent = '';
+  if (me.camera_required && !E.cam && !(await startCamera())) return;
+  if (E.stream) { $('gate').classList.add('hidden'); sendHb(); renderEmp(); return; }   // screen share is still running, only the camera was missing
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
@@ -154,17 +179,17 @@ async function startShare() {
   if (surface !== 'monitor') {
     stream.getTracks().forEach((t) => t.stop());
     $('gateErr').textContent = 'You shared a window or tab. Please choose "Entire Screen" and select your monitor.';
-    sb.rpc('rpc_event', { p_kind: 'wrong_surface', p_detail: `Tried to share: ${surface || 'unknown'}` });
+    logEvent('wrong_surface', `Tried to share: ${surface || 'unknown'}`);
     return;
   }
   track.contentHint = 'detail';
-  track.onended = () => { E.stream = null; closeAllPcs(); sb.rpc('rpc_event', { p_kind: 'share_stopped' }); sendHb(); renderEmp(); $('gate').classList.remove('hidden'); };
+  track.onended = () => { E.stream = null; closeAllPcs(); logEvent('share_stopped'); sendHb(); renderEmp(); $('gate').classList.remove('hidden'); };
   E.stream = stream;
   E.video = document.createElement('video'); E.video.muted = true; E.video.playsInline = true; E.video.srcObject = stream; await E.video.play().catch(() => {});
   E.cv = document.createElement('canvas'); E.cv.width = 192; E.cv.height = 108; E.ctx = E.cv.getContext('2d', { willReadFrequently: true }); E.prev = null;
   $('gate').classList.add('hidden');
   E.lastAct = Date.now();
-  sb.rpc('rpc_event', { p_kind: 'share_started', p_detail: 'Entire screen' });
+  logEvent('share_started', 'Entire screen');
   sendHb(); renderEmp();
 }
 $('gateBtn').onclick = startShare;
@@ -193,6 +218,7 @@ function tick() {
   E.frameViewers.forEach((t, v) => { if (now - t > 15000) E.frameViewers.delete(v); });
   const watched = E.pcs.size > 0 || E.frameViewers.size > 0;   // run the screen capture at 1 fps unless someone is watching (saves her CPU)
   if (E.stream && watched !== E.capFast) { E.capFast = watched; const t = E.stream.getVideoTracks()[0]; if (t) t.applyConstraints({ frameRate: { ideal: watched ? 4 : 1, max: watched ? 5 : 1 } }).catch(() => {}); }
+  if (E.cam && watched !== E.camFast) { E.camFast = watched; const ct = E.cam.getVideoTracks()[0]; if (ct) ct.applyConstraints({ frameRate: { ideal: watched ? 8 : 1, max: watched ? 10 : 1 } }).catch(() => {}); }
   if (E.stream && E.frameViewers.size && !E.encoding && (E.change >= 0.02 ? now - E.lastFrame >= 2000 : now - E.lastFrame >= 6000)) sendFrame(); // relay-mode fallback, only when a viewer asked for it
   if (now - E.lastHb >= CFG.hbMs) sendHb();
   if (now % 30000 < 1000) renderEmp(true);
@@ -206,13 +232,18 @@ async function sendFrame() {
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.5));   // async: does not freeze her screen
     if (!blob) return;
     const buf = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let k = 0; k < buf.length; k += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(k, k + 0x8000));
-    const d = btoa(s);
-    E.frameViewers.forEach((_, id) => E.sig.send({ type: 'broadcast', event: 'frame', payload: { to: id, d } }));
+    const d = btoa(s); let cam = null;
+    if (E.cam && E.camVideo && E.camVideo.readyState >= 2) {
+      const cc = E.cc || (E.cc = document.createElement('canvas')); cc.width = 240; cc.height = 180; cc.getContext('2d').drawImage(E.camVideo, 0, 0, 240, 180);
+      const cb = await new Promise((r) => cc.toBlob(r, 'image/jpeg', 0.5));
+      if (cb) { const b2 = new Uint8Array(await cb.arrayBuffer()); let s2 = ''; for (let k = 0; k < b2.length; k += 0x8000) s2 += String.fromCharCode.apply(null, b2.subarray(k, k + 0x8000)); cam = btoa(s2); }
+    }
+    E.frameViewers.forEach((_, id) => E.sig.send({ type: 'broadcast', event: 'frame', payload: { to: id, d, c: cam } }));
   } catch (_) { /* ignore */ } finally { E.encoding = false; }
 }
 async function sendHb() {
   E.lastHb = Date.now();
-  const { error } = await sb.rpc('rpc_heartbeat', { p_session: E.sid, p_state: E.state, p_sharing: !!E.stream, p_change: +E.change.toFixed(3), p_surface: E.stream ? 'monitor' : null });
+  const { error } = await sb.rpc('rpc_heartbeat', { p_session: E.sid, p_state: E.state, p_sharing: !!E.stream, p_change: +E.change.toFixed(3), p_surface: E.stream ? 'monitor' : null, p_camera: !!E.cam });
   if (error && /session_replaced/.test(error.message)) lockOut('This account was opened in another tab or device. Only one session is allowed. Close this tab.');
 }
 /* ---- lunch / logout ---- */
@@ -227,6 +258,7 @@ $('eLunch').onclick = async () => {
 async function empLogout() {
   if (!confirm('Log out for the day? Your screen sharing will stop.')) return;
   E.loggingOut = true;
+  if (E.cam) E.cam.getTracks().forEach((t) => { t.onended = null; t.stop(); }); E.cam = null;
   if (E.stream) E.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   E.stream = null; closeAllPcs(); if (E.worker) E.worker.terminate();
   await sb.rpc('rpc_logout', { p_session: E.sid }); await sb.auth.signOut(); location.reload();
@@ -237,6 +269,7 @@ async function renderEmp() {
   const st = E.state;
   $('eState').className = 'pill ' + st; $('eState').textContent = { active: 'Working', idle: 'On break (idle)', lunch: 'Lunch' }[st];
   $('eShare').className = 'pill ' + (E.stream ? 'active' : 'offline'); $('eShare').textContent = E.stream ? 'Entire screen shared' : 'Screen not shared';
+  $('eCam').className = 'pill ' + (E.cam ? 'active' : 'offline') + (me.camera_required ? '' : ' hidden'); $('eCam').textContent = E.cam ? 'Camera on' : 'Camera off';
   $('eLunch').textContent = st === 'lunch' ? 'End lunch' : 'Start lunch';
   $('eBanner').innerHTML = st === 'idle' ? `<div class="alert warn">Break started: no activity for ${Math.round(CFG.idleMs / 60000)} minutes (since ${fmtT(E.idleSince)}). Work on your screen to resume.</div>` : '';
   const { data: a } = await sb.rpc('rpc_my_today');
@@ -273,6 +306,7 @@ function flushIce(id, pc) { (E.ice.get(id) || []).forEach((c) => pc.addIceCandid
 function closeAllPcs() { E.pcs.forEach((pc) => pc.close()); E.pcs.clear(); E.lastWant.clear(); E.frameViewers.clear(); }
 function lockOut(msg) {
   E.loggingOut = true;
+  if (E.cam) E.cam.getTracks().forEach((t) => { t.onended = null; t.stop(); }); E.cam = null;
   if (E.stream) E.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   E.stream = null; closeAllPcs(); if (E.worker) E.worker.terminate();
   const d = document.createElement('div'); d.className = 'gate'; d.style.zIndex = 50;
@@ -286,13 +320,15 @@ async function onWant(viewer) {
   if (old) old.close();
   const pc = new RTCPeerConnection({ iceServers: CFG.iceServers }); pc._t = Date.now(); E.pcs.set(viewer, pc);
   E.stream.getTracks().forEach((t) => pc.addTrack(t, E.stream));
+  if (E.cam) E.cam.getTracks().forEach((t) => pc.addTrack(t, E.cam));
   pc.onicecandidate = (e) => { if (e.candidate) E.sig.send({ type: 'broadcast', event: 'ice', payload: { from: me.id, to: viewer, c: e.candidate } }); };
   try {
     const sender = pc.getSenders()[0]; const p = sender.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
     p.encodings[0].maxBitrate = 700000; p.encodings[0].maxFramerate = 5; const tw = (E.stream.getVideoTracks()[0].getSettings() || {}).width || 1280; if (tw > 1280) p.encodings[0].scaleResolutionDownBy = +(tw / 1280).toFixed(2); await sender.setParameters(p);
+    if (E.cam && pc.getSenders()[1]) { const cs2 = pc.getSenders()[1]; const p2 = cs2.getParameters(); p2.encodings = p2.encodings && p2.encodings.length ? p2.encodings : [{}]; p2.encodings[0].maxBitrate = 150000; p2.encodings[0].maxFramerate = 8; await cs2.setParameters(p2); }
   } catch (_) { /* optional */ }
   const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-  E.sig.send({ type: 'broadcast', event: 'offer', payload: { from: me.id, to: viewer, sdp: pc.localDescription } });
+  E.sig.send({ type: 'broadcast', event: 'offer', payload: { from: me.id, to: viewer, sdp: pc.localDescription, camId: E.cam ? E.cam.id : null } });
 }
 
 /* ============================== MANAGER ============================== */
@@ -322,10 +358,14 @@ function watchScreen() {
     if (payload.to !== M.viewer) return;
     if (M.pc) M.pc.close(); M.ice = [];
     const pc = new RTCPeerConnection({ iceServers: CFG.iceServers }); M.pc = pc;
-    pc.ontrack = (e) => { $('mVideo').srcObject = e.streams[0]; $('mVideo').play().catch(() => {}); };
+    pc.ontrack = (e) => {
+      const st = e.streams[0];
+      if (payload.camId && st.id === payload.camId) { $('mCam').srcObject = st; $('mCam').classList.remove('hidden'); $('mCam').play().catch(() => {}); }
+      else { $('mVideo').srcObject = st; $('mVideo').play().catch(() => {}); }
+    };
     pc.onicecandidate = (e) => { if (e.candidate) M.sig.send({ type: 'broadcast', event: 'ice', payload: { from: M.viewer, to: payload.from, c: e.candidate } }); };
     pc._t = Date.now();
-    pc.onconnectionstatechange = () => { M.connected = pc.connectionState === 'connected'; setLive(M.connected); diag(pc); };
+    pc.onconnectionstatechange = () => { M.connected = pc.connectionState === 'connected'; if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) $('mCam').classList.add('hidden'); setLive(M.connected); diag(pc); };
     pc.oniceconnectionstatechange = () => diag(pc);
     await pc.setRemoteDescription(payload.sdp); M.ice.forEach((c) => pc.addIceCandidate(c).catch(() => {})); M.ice = [];
     const ans = await pc.createAnswer(); await pc.setLocalDescription(ans);
@@ -334,6 +374,7 @@ function watchScreen() {
   .on('broadcast', { event: 'frame' }, ({ payload }) => {
     if (payload.to !== M.viewer || M.connected || !watching()) return;
     M.lastFrame = Date.now(); $('mFrame').src = 'data:image/jpeg;base64,' + payload.d; $('mFrame').classList.remove('hidden'); $('mMsg').classList.add('hidden');
+    if (payload.c) { $('mCamFrame').src = 'data:image/jpeg;base64,' + payload.c; $('mCamFrame').classList.remove('hidden'); }
     $('mBadge').className = 'badge pill active'; $('mBadge').textContent = 'LIVE (relay mode, a new image every few seconds)';
   }).on('broadcast', { event: 'ice' }, ({ payload }) => {
     if (payload.to !== M.viewer) return;
@@ -346,7 +387,7 @@ function initWatchLoop() {
     if (M.pc && !M.connected && Date.now() - (M.pc._t || 0) > 20000) { M.pc.close(); M.pc = null; } // stuck: start over
     want();
     if (!M.connected && (!M.pc || Date.now() - (M.pc._t || 0) > 4500)) wantFrames(); // direct video not up: ask for relay frames
-    if (M.lastFrame && Date.now() - M.lastFrame > 12000) { M.lastFrame = 0; $('mFrame').classList.add('hidden'); if (!M.connected) setLive(false); }
+    if (M.lastFrame && Date.now() - M.lastFrame > 12000) { M.lastFrame = 0; $('mFrame').classList.add('hidden'); $('mCamFrame').classList.add('hidden'); if (!M.connected) setLive(false); }
   }, 4000); // also acts as keep-alive; employee stops sending video if these stop
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopWatch(); else if (M.tab === 'live') want(); });
   window.addEventListener('pagehide', stopWatch);
@@ -362,14 +403,15 @@ async function selectEmp(id) {
 function stopWatch() {
   if (M.sig) M.sig.send({ type: 'broadcast', event: 'bye', payload: { from: M.viewer } });
   if (M.pc) { M.pc.close(); M.pc = null; }
-  M.connected = false; M.lastFrame = 0; $('mFrame').classList.add('hidden'); $('mVideo').srcObject = null; setLive(false);
+  M.connected = false; M.lastFrame = 0; $('mFrame').classList.add('hidden'); $('mVideo').srcObject = null; $('mCam').srcObject = null; $('mCam').classList.add('hidden'); $('mCamFrame').classList.add('hidden'); setLive(false);
 }
 function diag(pc) { if (!M.connected) $('mMsg').textContent = `Connecting to the employee's screen… (network: ${pc.iceConnectionState}${pc.iceConnectionState === 'failed' ? ', retrying' : ''})`; }
 function wantFrames() { if (M.sig) M.sig.send({ type: 'broadcast', event: 'want_frames', payload: { from: M.viewer } }); }
 function want() { if (M.sig) M.sig.send({ type: 'broadcast', event: 'want', payload: { from: M.viewer } }); }
 function setLive(on) {
   if (!on && M.lastFrame && Date.now() - M.lastFrame < 12000) return; // relay frames are flowing
-  if (on) { $('mFrame').classList.add('hidden'); M.lastFrame = 0; }
+  if (on) { $('mFrame').classList.add('hidden'); $('mCamFrame').classList.add('hidden'); M.lastFrame = 0; }
+  if (on && $('mCam').srcObject) $('mCam').classList.remove('hidden');
   $('mBadge').className = 'badge pill ' + (on ? 'active' : 'offline'); $('mBadge').textContent = on ? 'LIVE' : 'Waiting';
   $('mMsg').classList.toggle('hidden', on);
 }
@@ -406,6 +448,7 @@ function renderLive() {
     const d = M.all[x.id] || {}; const st = statusOf(d.p, d.a); const nm = M.emps.length > 1 ? x.full_name + ': ' : '';
     if (!d.a && st.k === 'absent') alerts.push(['alert', `${nm}has not logged in. 10:10 AM has passed. A late/absent deduction applies.`]);
     if (d.a && !d.a.logout_at && d.p && !d.p.sharing && st.k !== 'lost') alerts.push(['alert', `${nm}Screen sharing is OFF.`]);
+    if (x.camera_required && d.a && !d.a.logout_at && d.p && !d.p.camera && st.k !== 'lost') alerts.push(['alert', `${nm}Camera is OFF.`]);
     if (st.k === 'lost') alerts.push(['alert warn', `${nm}Connection lost: no heartbeat for over 75 seconds (tab closed, computer asleep, or no internet).`]);
     if (d.a && d.a.late) alerts.push(['alert warn', `${nm}Late login at ${fmtT(d.a.login_at)}. 1/4 of that day's pay will be cut.`]);
   });
@@ -419,6 +462,7 @@ function renderLive() {
   const tile = (k, v, sub = '') => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
   $('mTiles').innerHTML =
     tile('Status', `<span class="pill ${s.k}">${s.t}</span>`, p && p.sharing ? 'Entire screen shared' : 'Not sharing') +
+    (M.emp.camera_required ? tile('Camera', p && p.camera ? 'On' : 'Off', 'required for this employee') : '') +
     tile('Login', a ? fmtT(a.login_at) : '-', a ? (a.late ? '<span class="pill late">Late</span>' : '<span class="pill present">On time</span>') : 'Shift 10:00, grace to 10:10') +
     tile('Lunch', lunches.length ? dur(lunchSec) : '-', lunches.length ? `${fmtT(lunches[0].start_at)} to ${lunches[lunches.length - 1].end_at ? fmtT(lunches[lunches.length - 1].end_at) : 'now'}${lunchSec > CFG.lunchMin * 60 ? ' (over 60m)' : ''}` : 'Allowed 60 min') +
     tile('Logout', a && a.logout_at ? fmtT(a.logout_at) : '-', a && !a.logout_at ? 'Still working' : '') +
@@ -427,7 +471,7 @@ function renderLive() {
     tile('Idle breaks', dur(idle), `${(M.breaks || []).filter((b) => b.kind === 'idle').length} breaks (idle or offline)`) +
     tile('Productivity', a ? prod + '%' : '-', 'active ÷ (active + idle)') +
     tile('Last activity', la === null ? '-' : (la < 1 ? 'just now' : la + ' min ago'), '');
-  const lbl = { login: 'Logged in', logout: 'Logged out', lunch_start: 'Lunch started', lunch_end: 'Lunch ended', idle_start: 'Break started (idle)', second_login: 'Opened in a 2nd tab/device (older one closed)', offline_gap: 'Was away (tab closed / offline)', tab_closed: 'Closed or refreshed the tab', idle_end: 'Back from break', share_started: 'Started sharing entire screen', share_stopped: 'STOPPED screen sharing', wrong_surface: 'Tried sharing a window/tab (rejected)' };
+  const lbl = { login: 'Logged in', logout: 'Logged out', lunch_start: 'Lunch started', lunch_end: 'Lunch ended', idle_start: 'Break started (idle)', camera_started: 'Camera turned on', camera_stopped: 'CAMERA TURNED OFF', camera_denied: 'Camera permission denied', second_login: 'Opened in a 2nd tab/device (older one closed)', offline_gap: 'Was away (tab closed / offline)', tab_closed: 'Closed or refreshed the tab', idle_end: 'Back from break', share_started: 'Started sharing entire screen', share_stopped: 'STOPPED screen sharing', wrong_surface: 'Tried sharing a window/tab (rejected)' };
   $('mFeed').innerHTML = M.feed.length ? M.feed.map((e) => `<div><time>${fmtT(e.ts)}</time><span>${esc(lbl[e.kind] || e.kind)}${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ''}</span></div>`).join('') : '<span class="muted">No events yet today.</span>';
   drawTimeline();
 }
