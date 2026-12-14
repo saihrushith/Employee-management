@@ -399,6 +399,14 @@
     AL.flash = setInterval(() => { document.title = on ? '⚠ ' + msg : AL.base; on = !on; }, 1000);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearInterval(AL.flash); document.title = AL.base; } });
+  /* unseen-alert count: shown in the tab title "(2) ..." and, when the console is installed as an app, as a number on the taskbar icon */
+  AL.title = AL.base; AL.missedN = 0;
+  function updateBadge() {
+    const n = ($('alertHost') ? $('alertHost').querySelectorAll('.toast').length : 0) + AL.missedN;
+    AL.base = (n ? '(' + n + ') ' : '') + AL.title; if (!AL.flash || !document.hidden) document.title = AL.base;
+    try { if (n) navigator.setAppBadge && navigator.setAppBadge(n); else navigator.clearAppBadge && navigator.clearAppBadge(); } catch (_) { /* ignore */ }
+  }
+  if ($('alertHost')) new MutationObserver(updateBadge).observe($('alertHost'), { childList: true });
   function watchEmp(empId) { selectEmp(empId).then(() => { const b = document.querySelector('#tabs [data-t=live]'); if (b) b.click(); try { window.focus(); } catch (_) { /* ignore */ } }); }
   function dismissFor(empId, prefix) { document.querySelectorAll('#alertHost .toast').forEach((t) => { if (t.dataset.emp === empId && t.dataset.kind.startsWith(prefix)) t.remove(); }); }
   function raise(emp, e, spec) {
@@ -464,7 +472,7 @@
     renderMissed(data || []);
   }
   function renderMissed(rows) {
-    const box = $('missedBox'); if (!box) return;
+    const box = $('missedBox'); if (!box) return; AL.missedN = rows.length; updateBadge();
     if (!rows.length) { box.innerHTML = ''; return; }
     const nm = Object.fromEntries((M.emps || []).map((x) => [x.id, x.full_name]));
     box.innerHTML = `<div class="card" style="border-color:var(--warn);margin-bottom:12px"><div class="row"><h3>Alerts you have not seen (${rows.length})</h3><span class="sp"></span><button id="missedAck" class="ghost">Mark all as seen</button></div><div class="feed" style="margin-top:8px;max-height:180px">${rows.map((e) => `<div><time>${fmtS(e.ts)}</time><span><b>${esc(nm[e.user_id] || '')}</b>: ${esc(EVT[e.kind] || e.kind)} <span class="muted">${esc(e.detail || '')}</span></span></div>`).join('')}</div></div>`;
