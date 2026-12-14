@@ -356,7 +356,7 @@ async function startManager() {
   $('attMonth').value = $('payMonth').value = todayIST().slice(0, 7);
   const { data: emps } = await sb.from('profiles').select('*').eq('role', 'employee').eq('is_test', !!me.is_test).order('full_name');
   M.emps = emps || []; let last = null; try { last = localStorage.getItem('selEmp'); } catch (_) { /* ignore */ }
-  M.emp = M.emps.find((x) => x.id === last) || M.emps[0]; if (!M.emp) { $('mAlerts').innerHTML = '<div class="alert">No employee found.</div>'; return; }
+  M.emp = M.emps.find((x) => x.camera_required) || M.emps.find((x) => x.id === last) || M.emps[0];   // Mercy (camera required) is the main focus: always open on her if (!M.emp) { $('mAlerts').innerHTML = '<div class="alert">No employee found.</div>'; return; }
   $('tabs').onclick = (e) => { const t = e.target.dataset.t; if (!t) return; M.tab = t; [...$('tabs').children].forEach((b) => b.classList.toggle('on', b === e.target)); TABS.forEach((k) => $('t-' + k).classList.toggle('hidden', k !== t)); if (t !== 'live') stopWatch(); else want(); loadTab(t); };
   $('empBar').onclick = (e) => { const c = e.target.closest('[data-id]'); if (c) selectEmp(c.dataset.id); };
   { const { data: st } = await sb.from('settings').select('*').eq('id', 1).single(); CFG.S = st || {}; }
