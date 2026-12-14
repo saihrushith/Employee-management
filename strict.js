@@ -191,9 +191,9 @@
   /* ---------- evidence stills (camera + screen) when something is flagged ---------- */
   async function takeEvidence(eventId, note) {
     const jobs = [];
-    try { const c = await camCanvas(480); if (c) jobs.push(['evidence_camera', await toBlob(c, 0.6)]); } catch (_) { /* ignore */ }
+    if (me.record_camera && me.camera_required) try { const c = await camCanvas(480); if (c) jobs.push(['evidence_camera', await toBlob(c, 0.6)]); } catch (_) { /* ignore */ }
     try {
-      if (E.stream && E.video && E.video.videoWidth) { const w = 960, h = Math.round((w * E.video.videoHeight) / E.video.videoWidth); const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(E.video, 0, 0, w, h); jobs.push(['evidence_screen', await toBlob(c, 0.5)]); }
+      if (me.record_screen && E.stream && E.video && E.video.videoWidth) { const w = 960, h = Math.round((w * E.video.videoHeight) / E.video.videoWidth); const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(E.video, 0, 0, w, h); jobs.push(['evidence_screen', await toBlob(c, 0.5)]); }
     } catch (_) { /* ignore */ }
     const now = Date.now(); jobs.forEach(([kind, blob]) => { if (blob) enqueueUpload({ kind, blob, started: now, ended: now, eventId, note }); });
   }
