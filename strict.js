@@ -404,10 +404,11 @@
   /* unseen-alert count: shown in the tab title "(2) ..." and, when the console is installed as an app, as a number on the taskbar icon */
   AL.title = AL.base; AL.missedN = 0;
   function updateBadge() {
-    const n = ($('alertHost') ? $('alertHost').querySelectorAll('.toast').length : 0) + AL.missedN;
+    const n = ($('alertHost') ? $('alertHost').querySelectorAll('.toast').length : 0) + AL.missedN + (AL.chatN || 0);
     AL.base = (n ? '(' + n + ') ' : '') + AL.title; if (!AL.flash || !document.hidden) document.title = AL.base;
     try { if (n) navigator.setAppBadge && navigator.setAppBadge(n); else navigator.clearAppBadge && navigator.clearAppBadge(); } catch (_) { /* ignore */ }
   }
+  window.strictChat = { badge(n) { AL.chatN = n; updateBadge(); }, beep() { try { beep('med'); } catch (_) { /* ignore */ } } };   // used by chat.js
   if ($('alertHost')) new MutationObserver(updateBadge).observe($('alertHost'), { childList: true });
   function watchEmp(empId) { selectEmp(empId).then(() => { const b = document.querySelector('#tabs [data-t=live]'); if (b) b.click(); try { window.focus(); } catch (_) { /* ignore */ } }); }
   function dismissFor(empId, prefix) { document.querySelectorAll('#alertHost .toast').forEach((t) => { if (t.dataset.emp === empId && t.dataset.kind.startsWith(prefix)) t.remove(); }); }

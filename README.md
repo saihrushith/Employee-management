@@ -22,6 +22,8 @@ Everything below is shown to the employee in a consent screen first. Sharing can
 
 **Camera checks** (run in the employee's own browser, nothing is uploaded for detection): not in front of the camera, looking away, camera covered or dark, frozen image (photo or loop), more than one person, virtual camera. Each alert saves a camera and a screen evidence picture. Also logged: share stopped, camera off, tab closed, connection lost, second monitor, screen locked, offline.
 
+**Chat**: a Chat button (bottom right) on both sides. One thread per employee, plain text, stored in `messages`; the employee sees only their own thread. Unread count shows on the button, in the tab title and on the app icon.
+
 **Manager side**: pop-ups with sound and a desktop notification while the console is open, an inbox for alerts missed while it was closed, a Recordings tab (timeline, synced screen and camera playback, evidence gallery), a Reports tab (violations, full log, CSV exports) and thresholds in Settings (`attn_away_s`, `attn_look_s`, `rec_segment_s`, `telemetry_s`, `retention_days`, `record_lunch`).
 
 **Retention**: files older than `retention_days` (default 14) are deleted by the "Delete files past retention" button, and automatically at most once per 12 hours while a manager has the console open.
