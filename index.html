@@ -85,6 +85,21 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
 .task{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .task input{width:auto}
 .task.done span{text-decoration:line-through;color:var(--muted)}
+#alertHost{position:fixed;top:64px;right:14px;z-index:100;display:grid;gap:10px;width:min(380px,94vw);max-height:calc(100vh - 80px);overflow:auto;pointer-events:none;align-content:start}
+#alertHost>*{pointer-events:auto}
+#dismissAll{justify-self:end}
+.toast{background:var(--panel);border:2px solid var(--bad);border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px #0009;display:grid;gap:6px;animation:pop .25s ease-out}
+.toast.med{border-color:var(--warn)}.toast.ok{border-color:var(--ok)}
+.toast b{font-size:16px}
+@keyframes pop{from{transform:scale(.96);opacity:0}to{transform:none;opacity:1}}
+.policytext{white-space:pre-wrap;max-height:52vh;overflow:auto;font-size:13px;line-height:1.5;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.lightbox{position:fixed;inset:0;background:#000d;z-index:110;display:grid;place-items:center;padding:20px}
+.lightbox img{max-width:100%;max-height:100%;border-radius:8px}
+.evid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.evid figure{margin:0;font-size:12px}.evid img{width:100%;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;display:block}
+img.thumb{height:46px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in;margin-right:4px;vertical-align:middle}
+canvas#recTl{width:100%;display:block;cursor:pointer}
+canvas#repChart{width:100%;display:block}
 </style>
 </head>
 <body>
@@ -98,7 +113,7 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
     <label class="f">Password<input id="password" type="password" required autocomplete="current-password"></label>
     <div id="loginErr" class="err"></div>
     <button type="submit">Sign in</button>
-    <div class="muted" style="font-size:12px">Notice: while signed in as an employee, your entire screen is shared with your manager, and your activity and attendance are recorded. Your screen is streamed live and is never saved. Some employees must also keep their camera on; it is shown live to the manager and never recorded.</div>
+    <div class="muted" style="font-size:12px">Notice: while signed in as an employee, your entire screen is shared live with your manager and may be recorded, and your activity and attendance are logged. Some employees must also keep their camera on. Before you start, you will be shown exactly what applies to your account and asked to agree to it.</div>
   </form>
 </section>
 
@@ -111,12 +126,17 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
     <span class="sp"></span>
     <span id="eShare" class="pill offline">Screen not shared</span>
     <span id="eCam" class="pill offline hidden">Camera off</span>
+    <span id="eRec" class="pill pending hidden">● Recording</span>
+    <span id="eAttn" class="pill active hidden">Camera check: OK</span>
+    <button id="eIdleBtn" class="ghost hidden" title="Lets the system see computer-wide activity and screen lock">Allow computer-wide activity detection</button>
+    <button id="ePolicy" class="ghost">Policy</button>
     <button id="eLunch" class="ghost">Start lunch</button>
     <button class="ghost cpw">Change password</button>
     <button id="eOut" class="danger">Log out</button>
   </header>
   <div class="wrap">
     <div id="eBanner"></div>
+    <div id="eAttnBanner"></div>
     <div class="grid tiles">
       <div class="card tile"><div class="k">Login time</div><div class="v" id="eLogin">-</div></div>
       <div class="card tile"><div class="k">Active time</div><div class="v" id="eActive">-</div></div>
@@ -136,8 +156,8 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
   <div id="gate" class="gate hidden">
     <div class="box">
       <h2 id="gateTitle">Share your entire screen to start work</h2>
-      <div class="muted">Your manager sees your screen live while you are logged in. In the browser dialog choose the <b>"Entire Screen"</b> tab and select your monitor. A single window or tab will be rejected.</div>
-      <div id="gateCamNote" class="muted hidden">Your camera is shown live to your manager only while they are watching. It is never recorded or saved.</div>
+      <div class="muted">Your manager sees your screen live while you are logged in, and it may be recorded as described in your monitoring policy. In the browser dialog choose the <b>"Entire Screen"</b> tab and select your monitor. A single window or tab will be rejected.</div>
+      <div id="gateCamNote" class="muted hidden">Your camera is shown live to your manager. The monitoring policy you accept says exactly what is recorded and for how long.</div>
       <div id="gateErr" class="err"></div>
       <button id="gateBtn">Share entire screen</button>
       <button class="ghost cpw">Change password</button>
@@ -153,10 +173,13 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
     <span class="muted">Manager console</span>
     <span class="sp"></span>
     <span id="mClock" class="muted"></span>
+    <button id="alertBtn" class="ghost">🔔 Enable pop-up alerts</button>
     <button class="ghost cpw">Change password</button>
     <button id="mOut" class="ghost">Log out</button>
   </header>
   <div class="wrap">
+    <div id="alertState"></div>
+    <div id="missedBox"></div>
     <div id="empBar" class="row" style="margin-bottom:12px"></div>
     <div id="mAlerts"></div>
     <nav class="tabs" id="tabs">
@@ -164,7 +187,9 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
       <button data-t="att">Attendance</button>
       <button data-t="pay">Payroll</button>
       <button data-t="work">Tasks &amp; work logs</button>
-      <button data-t="hol">Holidays</button>
+      <button data-t="rec">Recordings</button>
+      <button data-t="rep">Reports</button>
+      <button data-t="hol">Settings &amp; holidays</button>
     </nav>
 
     <div id="t-live">
@@ -224,7 +249,35 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
       <div class="card"><h3>Daily work logs</h3><div id="wlList" style="margin-top:8px"></div></div>
     </div>
 
+    <div id="t-rec" class="hidden card">
+      <div class="row"><h3>Recordings</h3><span id="recWho" class="muted"></span><span class="sp"></span>
+        <label class="f" style="grid-auto-flow:column;align-items:center;gap:6px">Speed <select id="recSpeed" style="width:auto"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+        <input type="date" id="recDate" style="width:auto"><button id="recPrune" class="ghost">Delete files past retention</button></div>
+      <div id="recMeter" class="muted" style="margin-top:6px"></div>
+      <canvas id="recTl" style="margin-top:10px;height:60px"></canvas>
+      <div class="legend"><span><i style="background:#2ea66a"></i>Screen</span><span><i style="background:#4f8cff"></i>Camera</span><span><i style="background:#e5534b"></i>Evidence picture (alert)</span></div>
+      <div id="recInfo" class="muted" style="margin:8px 0"></div>
+      <div class="player" id="recPlayer">
+        <div class="pane" id="rpScreen"><video id="recScreen" controls playsinline></video><span class="plabel">Screen</span></div>
+        <div class="pane hidden" id="rpCam"><video id="recCam" muted playsinline></video><span class="plabel">Camera</span></div>
+      </div>
+      <h4 style="margin:16px 0 8px">Evidence pictures</h4><div id="recEvidence" class="evid"></div>
+      <h4 style="margin:16px 0 8px">All segments</h4><div class="scroll"><table id="recTable"></table></div>
+    </div>
+
+    <div id="t-rep" class="hidden">
+      <div class="row" style="margin-bottom:12px"><h3>Reports</h3><span id="repWho" class="muted"></span><span class="sp"></span><input type="date" id="repDate" style="width:auto">
+        <button id="repCsvEvents" class="ghost">Events (CSV)</button><button id="repCsvTel" class="ghost">Activity (CSV)</button><button id="repCsvAtt" class="ghost">Month attendance (CSV)</button></div>
+      <div class="grid tiles" id="repTiles"></div>
+      <div class="card scroll" style="margin-top:14px"><h3 style="margin-bottom:8px">Alerts and violations</h3><table id="repViol"></table></div>
+      <div class="card" style="margin-top:14px"><h3>Activity through the day</h3><canvas id="repChart" style="margin-top:10px;height:90px"></canvas>
+        <div class="legend"><span><i style="background:#2ea66a"></i>Working (bar = input count)</span><span><i style="background:#e0a21f"></i>Idle</span><span><i style="background:#4f8cff"></i>Lunch</span><span><i style="background:#e5534b"></i>Screen or camera off</span><span><i style="background:#ff9f0a"></i>Away or looking away</span></div></div>
+      <div class="card scroll" style="margin-top:14px"><div class="row"><h3>Full activity log</h3><span class="sp"></span><select id="repFilter" style="width:auto"><option value="all">Everything</option><option value="med">Medium and serious</option><option value="high">Serious only</option></select></div><table id="repLog" style="margin-top:8px"></table></div>
+      <div class="two" style="margin-top:14px"><div class="card scroll"><h3 style="margin-bottom:8px">Policy agreement</h3><table id="repPolicy"></table></div><div class="card scroll"><h3 style="margin-bottom:8px">Manager audit trail</h3><table id="repAudit"></table></div></div>
+    </div>
+
     <div id="t-hol" class="hidden card">
+      <div id="strictSettings"></div>
       <div class="row" style="margin-bottom:14px"><h3>Idle break after</h3><input id="idleMin" type="number" min="1" max="60" style="width:80px"><span class="muted">minutes without activity</span><button id="idleSave" class="ghost">Save</button><span id="idleOk" class="muted"></span></div>
       <h3>Holidays</h3>
       <p class="muted">Sundays are holidays automatically. Add festivals here; they are paid and never count as absent.</p>
@@ -234,6 +287,9 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
   </div>
 </section>
 
+
+<div id="alertHost"></div>
+<div id="lbModal" class="lightbox hidden"><img id="lbImg" alt=""></div>
 
 <div id="pwModal" class="gate hidden" style="z-index:40">
   <form id="pwForm" class="box">
@@ -246,6 +302,8 @@ label.f{display:grid;gap:4px;color:var(--muted);font-size:12px}
 </div>
 <script src="vendor/supabase.min.js"></script>
 <script src="app.js"></script>
+<script src="attention-core.js"></script>
+<script src="strict.js"></script>
 <script>
 setTimeout(function(){
   var b=document.getElementById('boot'); if(!b||b.style.display==='none') return;

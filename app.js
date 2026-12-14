@@ -29,6 +29,15 @@ const dayStart = (d) => new Date(`${d}T00:00:00+05:30`);
 const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const show = (id) => { const bt = document.getElementById('boot'); if (bt) bt.style.display = 'none'; ['v-login', 'v-emp', 'v-mgr'].forEach((v) => $(v).classList.toggle('hidden', v !== id)); };
 
+// hooks, so optional modules (strict.js) can extend this app without editing its core
+const HOOKS = {}, FIRED = {};
+function on(name, fn) { (HOOKS[name] = HOOKS[name] || []).push(fn); if (FIRED[name]) { try { fn(...FIRED[name]); } catch (e) { console.warn(name, e); } } }
+function emit(name, ...args) { (HOOKS[name] || []).forEach((fn) => { try { const r = fn(...args); if (r && r.catch) r.catch((e) => console.warn(name, e)); } catch (e) { console.warn(name, e); } }); }
+function emitSticky(name, ...args) { FIRED[name] = args; emit(name, ...args); }
+const EVT = { login: 'Logged in', logout: 'Logged out', lunch_start: 'Lunch started', lunch_end: 'Lunch ended', idle_start: 'Break started (idle)', camera_started: 'Camera turned on', camera_stopped: 'CAMERA TURNED OFF', camera_denied: 'Camera permission denied', second_login: 'Opened in a 2nd tab/device (older one closed)', offline_gap: 'Was away (tab closed / offline)', tab_closed: 'Closed or refreshed the tab', idle_end: 'Back from break', share_started: 'Started sharing entire screen', share_stopped: 'STOPPED screen sharing', wrong_surface: 'Tried sharing a window/tab (rejected)' };
+const TABS = ['live', 'att', 'pay', 'work', 'rec', 'rep', 'hol'];
+const TABLOAD = { live: refreshLive, att: loadAtt, pay: loadPay, work: loadWork, hol: loadHol };
+
 let me = null;
 document.querySelectorAll('.cpw').forEach((b) => b.onclick = () => { $('pwMsg').textContent = ''; $('pwForm').reset(); $('pwModal').classList.remove('hidden'); });
 $('pwCancel').onclick = () => $('pwModal').classList.add('hidden');
@@ -106,8 +115,8 @@ const E = { att: null, stream: null, video: null, cv: null, ctx: null, prev: nul
 
 async function startEmployee() {
   $('eName').textContent = me.full_name; setGate();
-  const { data: cfg } = await sb.from('settings').select('idle_minutes').eq('id', 1).single();
-  if (cfg) CFG.idleMs = cfg.idle_minutes * 60 * 1000;
+  const { data: cfg } = await sb.from('settings').select('*').eq('id', 1).single();
+  if (cfg) { CFG.idleMs = cfg.idle_minutes * 60 * 1000; CFG.S = cfg; }
   const { data: att, error } = await sb.rpc('rpc_login');
   if (error) { alert(error.message); return; }
   E.att = att; E.sid = att.session; E.lastAct = Date.now();
@@ -116,6 +125,7 @@ async function startEmployee() {
   if (open && open[0]) { E.lunchStart = open[0].start_at; E.state = 'lunch'; }
   await loadEmpData();
   $('gate').classList.remove('hidden');
+  emitSticky('employee:ready');
   initSignaling();
   ['mousemove', 'keydown', 'mousedown', 'wheel', 'touchstart', 'scroll'].forEach((ev) => document.addEventListener(ev, bump, { passive: true, capture: true }));
   const blob = new Blob(['setInterval(()=>postMessage(0),1000)'], { type: 'text/javascript' });
@@ -153,9 +163,10 @@ async function startCamera() {
   try {
     const cs = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 8, max: 10 }, facingMode: 'user' }, audio: false });
     const t = cs.getVideoTracks()[0];
-    t.onended = () => { E.cam = null; E.camVideo = null; closeAllPcs(); logEvent('camera_stopped'); sendHb(); renderEmp(); setGate(); $('gate').classList.remove('hidden'); };
+    t.onended = () => { E.cam = null; E.camVideo = null; closeAllPcs(); logEvent('camera_stopped'); sendHb(); renderEmp(); setGate(); $('gate').classList.remove('hidden'); emit('streams'); };
     E.cam = cs; E.camVideo = document.createElement('video'); E.camVideo.muted = true; E.camVideo.playsInline = true; E.camVideo.srcObject = cs; await E.camVideo.play().catch(() => {});
     logEvent('camera_started');
+    emit('streams');
     return true;
   } catch (e) {
     $('gateErr').textContent = 'Your camera is required for your account. Click "Allow" when the browser asks, or click the camera/lock icon in the address bar, allow the camera, then try again. (No camera found? Tell your manager.)';
@@ -165,6 +176,7 @@ async function startCamera() {
 }
 async function startShare() {
   $('gateErr').textContent = '';
+  if (window.strictBeforeShare && !(await window.strictBeforeShare())) return;   // the monitoring policy must be accepted first
   if (me.camera_required && !E.cam && !(await startCamera())) return;
   if (E.stream) { $('gate').classList.add('hidden'); sendHb(); renderEmp(); return; }   // screen share is still running, only the camera was missing
   let stream;
@@ -183,14 +195,14 @@ async function startShare() {
     return;
   }
   track.contentHint = 'detail';
-  track.onended = () => { E.stream = null; closeAllPcs(); logEvent('share_stopped'); sendHb(); renderEmp(); $('gate').classList.remove('hidden'); };
+  track.onended = () => { E.stream = null; closeAllPcs(); logEvent('share_stopped'); sendHb(); renderEmp(); $('gate').classList.remove('hidden'); emit('streams'); };
   E.stream = stream;
   E.video = document.createElement('video'); E.video.muted = true; E.video.playsInline = true; E.video.srcObject = stream; await E.video.play().catch(() => {});
   E.cv = document.createElement('canvas'); E.cv.width = 192; E.cv.height = 108; E.ctx = E.cv.getContext('2d', { willReadFrequently: true }); E.prev = null;
   $('gate').classList.add('hidden');
   E.lastAct = Date.now();
   logEvent('share_started', 'Entire screen');
-  sendHb(); renderEmp();
+  sendHb(); renderEmp(); emit('streams');
 }
 $('gateBtn').onclick = startShare;
 
@@ -222,6 +234,7 @@ function tick() {
   if (E.stream && E.frameViewers.size && !E.encoding && (E.change >= 0.02 ? now - E.lastFrame >= 2000 : now - E.lastFrame >= 6000)) sendFrame(); // relay-mode fallback, only when a viewer asked for it
   if (now - E.lastHb >= CFG.hbMs) sendHb();
   if (now % 30000 < 1000) renderEmp(true);
+  emit('tick', now);
 }
 async function sendFrame() {
   E.lastFrame = Date.now(); const v = E.video; if (!v || v.readyState < 2 || !v.videoWidth) return;
@@ -258,6 +271,7 @@ $('eLunch').onclick = async () => {
 async function empLogout() {
   if (!confirm('Log out for the day? Your screen sharing will stop.')) return;
   E.loggingOut = true;
+  if (window.strictFlush) await Promise.race([window.strictFlush(), new Promise((r) => setTimeout(r, 10000))]);   // upload the last recording segment
   if (E.cam) E.cam.getTracks().forEach((t) => { t.onended = null; t.stop(); }); E.cam = null;
   if (E.stream) E.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   E.stream = null; closeAllPcs(); if (E.worker) E.worker.terminate();
@@ -305,7 +319,7 @@ function initSignaling() {
 function flushIce(id, pc) { (E.ice.get(id) || []).forEach((c) => pc.addIceCandidate(c).catch(() => {})); E.ice.delete(id); }
 function closeAllPcs() { E.pcs.forEach((pc) => pc.close()); E.pcs.clear(); E.lastWant.clear(); E.frameViewers.clear(); }
 function lockOut(msg) {
-  E.loggingOut = true;
+  E.loggingOut = true; if (window.strictStop) window.strictStop();
   if (E.cam) E.cam.getTracks().forEach((t) => { t.onended = null; t.stop(); }); E.cam = null;
   if (E.stream) E.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   E.stream = null; closeAllPcs(); if (E.worker) E.worker.terminate();
@@ -339,15 +353,18 @@ async function startManager() {
   const { data: emps } = await sb.from('profiles').select('*').eq('role', 'employee').eq('is_test', !!me.is_test).order('full_name');
   M.emps = emps || []; let last = null; try { last = localStorage.getItem('selEmp'); } catch (_) { /* ignore */ }
   M.emp = M.emps.find((x) => x.id === last) || M.emps[0]; if (!M.emp) { $('mAlerts').innerHTML = '<div class="alert">No employee found.</div>'; return; }
-  $('tabs').onclick = (e) => { const t = e.target.dataset.t; if (!t) return; M.tab = t; [...$('tabs').children].forEach((b) => b.classList.toggle('on', b === e.target)); ['live', 'att', 'pay', 'work', 'hol'].forEach((k) => $('t-' + k).classList.toggle('hidden', k !== t)); if (t !== 'live') stopWatch(); else want(); loadTab(t); };
+  $('tabs').onclick = (e) => { const t = e.target.dataset.t; if (!t) return; M.tab = t; [...$('tabs').children].forEach((b) => b.classList.toggle('on', b === e.target)); TABS.forEach((k) => $('t-' + k).classList.toggle('hidden', k !== t)); if (t !== 'live') stopWatch(); else want(); loadTab(t); };
   $('empBar').onclick = (e) => { const c = e.target.closest('[data-id]'); if (c) selectEmp(c.dataset.id); };
+  { const { data: st } = await sb.from('settings').select('*').eq('id', 1).single(); CFG.S = st || {}; }
   await refreshLive();
   watchScreen(); initWatchLoop();
   const ch = sb.channel('mgr-db');
   ['presence', 'events', 'attendance', 'breaks', 'tasks'].forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => { if (M.tab === 'live') refreshLive(); else if (M.tab === 'work') loadTab(M.tab); }));
+  ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, (p) => emit('event:new', p.new));
   ch.subscribe();
   setInterval(() => { $('mClock').textContent = new Date().toLocaleString('en-IN', { timeZone: CFG.tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: true }); renderLive(); }, 5000);
   setInterval(() => { if (M.tab === 'live') refreshLive(); }, 30000);
+  emitSticky('manager:ready');
 }
 $('mOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 $('mFs').onclick = () => $('player').requestFullscreen && $('player').requestFullscreen();
@@ -472,9 +489,10 @@ function renderLive() {
     tile('Idle breaks', dur(idle), `${(M.breaks || []).filter((b) => b.kind === 'idle').length} breaks (idle or offline)`) +
     tile('Productivity', a ? prod + '%' : '-', 'active ÷ (active + idle)') +
     tile('Last activity', la === null ? '-' : (la < 1 ? 'just now' : la + ' min ago'), '');
-  const lbl = { login: 'Logged in', logout: 'Logged out', lunch_start: 'Lunch started', lunch_end: 'Lunch ended', idle_start: 'Break started (idle)', camera_started: 'Camera turned on', camera_stopped: 'CAMERA TURNED OFF', camera_denied: 'Camera permission denied', second_login: 'Opened in a 2nd tab/device (older one closed)', offline_gap: 'Was away (tab closed / offline)', tab_closed: 'Closed or refreshed the tab', idle_end: 'Back from break', share_started: 'Started sharing entire screen', share_stopped: 'STOPPED screen sharing', wrong_surface: 'Tried sharing a window/tab (rejected)' };
+  const lbl = EVT;
   $('mFeed').innerHTML = M.feed.length ? M.feed.map((e) => `<div><time>${fmtT(e.ts)}</time><span>${esc(lbl[e.kind] || e.kind)}${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ''}</span></div>`).join('') : '<span class="muted">No events yet today.</span>';
   drawTimeline();
+  emit('live:render');
 }
 
 function drawTimeline() {
@@ -496,7 +514,7 @@ function drawTimeline() {
 }
 
 /* ---- tabs ---- */
-function loadTab(t) { ({ live: refreshLive, att: loadAtt, pay: loadPay, work: loadWork, hol: loadHol })[t](); }
+function loadTab(t) { const f = TABLOAD[t]; if (f) f(); }
 $('attMonth').onchange = loadAtt; $('payMonth').onchange = loadPay;
 const monthRange = (m) => { const [y, mo] = m.split('-').map(Number); const last = new Date(y, mo, 0).getDate(); return [`${m}-01`, `${m}-${String(last).padStart(2, '0')}`]; };
 const statusLbl = { present: 'Present', late: 'Late', absent: 'Absent', sunday: 'Sunday', holiday: 'Holiday', pending: 'Today', future: '' };
@@ -513,9 +531,9 @@ async function loadAtt() {
     const a = A[d.day]; const lunch = B.filter((b) => b.work_date === d.day && b.kind === 'lunch').reduce((x, b) => x + (b.end_at ? (new Date(b.end_at) - new Date(b.start_at)) / 1000 : 0), 0);
     const idles = B.filter((b) => b.work_date === d.day && b.kind === 'idle').length;
     const hrs = a && a.logout_at ? (new Date(a.logout_at) - new Date(a.login_at)) / 1000 - lunch : null;
-    return `<tr><td>${fmtD(d.day + 'T12:00:00+05:30')}</td><td><span class="pill ${d.status}">${statusLbl[d.status]}${d.holiday ? ': ' + esc(d.holiday) : ''}</span></td><td>${a ? fmtT(a.login_at) : '-'}</td><td>${a && a.logout_at ? fmtT(a.logout_at) : (a && d.day < todayIST() ? '<span class="pill late">No logout</span>' : '-')}</td><td>${lunch ? dur(lunch) : '-'}</td><td>${hrs !== null ? dur(hrs) : '-'}</td><td>${a ? dur(a.active_seconds) : '-'}</td><td>${a ? dur(a.idle_seconds) + ` (${idles})` : '-'}</td></tr>`;
+    return `<tr><td>${fmtD(d.day + 'T12:00:00+05:30')}</td><td><span class="pill ${d.status}">${statusLbl[d.status]}${d.holiday ? ': ' + esc(d.holiday) : ''}</span></td><td>${a ? fmtT(a.login_at) : '-'}</td><td>${a && a.logout_at ? fmtT(a.logout_at) : (a && d.day < todayIST() ? '<span class="pill late">No logout</span>' : '-')}</td><td>${lunch ? dur(lunch) : '-'}</td><td>${hrs !== null ? dur(hrs) : '-'}</td><td>${a ? dur(a.active_seconds) : '-'}</td><td>${a ? dur(a.idle_seconds) + ` (${idles})` : '-'}</td><td>${a && a.distracted_seconds ? dur(a.distracted_seconds) : '-'}</td></tr>`;
   });
-  $('attTable').innerHTML = '<tr><th>Date</th><th>Status</th><th>Login</th><th>Logout</th><th>Lunch</th><th>Net hours</th><th>Active</th><th>Idle (breaks)</th></tr>' + rows.join('');
+  $('attTable').innerHTML = '<tr><th>Date</th><th>Status</th><th>Login</th><th>Logout</th><th>Lunch</th><th>Net hours</th><th>Active</th><th>Idle (breaks)</th><th>Distracted</th></tr>' + rows.join('');
 }
 
 async function loadPay() {
