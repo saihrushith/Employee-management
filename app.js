@@ -589,7 +589,7 @@ $('hAdd').onclick = async () => {
 $('idleSave').onclick = async () => {
   const v = Math.round(Number($('idleMin').value)); if (!(v >= 1 && v <= 60)) { $('idleOk').textContent = 'Enter 1 to 60'; return; }
   const { error } = await sb.from('settings').update({ idle_minutes: v }).eq('id', 1);
-  $('idleOk').textContent = error ? error.message : 'Saved. Applies when Divya next logs in or reloads.'; setTimeout(() => $('idleOk').textContent = '', 5000);
+  $('idleOk').textContent = error ? error.message : 'Saved. Applies when the employee next logs in or reloads.'; setTimeout(() => $('idleOk').textContent = '', 5000);
 };
 
 /* ---- quiet update notice: tells an open tab when a newer version has been deployed (never reloads by itself) ---- */
@@ -622,14 +622,14 @@ $('mDiag').onclick = async () => {
     const issue = !stun && !turn ? 'cannot reach any helper server (UDP is blocked)' : !turn ? 'relay server did not answer' : null;
     return { ok: !issue, issue, html: `<li><b>${name}:</b> public address found (STUN): <b>${stun ? 'yes' : 'no'}</b> · relay server (TURN) answered: <b>${turn ? 'yes' : 'no'}</b>${errs.length ? `<br><span class="muted">${errs.map(esc).join('<br>')}</span>` : ''}</li>` };
   };
-  const A = side('Your side', mine[0], mine[1]), B = side('Divya\'s side', emp && emp.all, emp && emp.rel);
+  const A = side('Your side', mine[0], mine[1]), B = side(((M.emp && M.emp.full_name) || 'Employee').split(' ')[0] + '\'s side', emp && emp.all, emp && emp.rel);
   let cur = 'Not receiving video right now.';
   if (M.connected) { const p = await pairInfo(M.pc); cur = 'Direct video connected' + (p ? ` (${p.local} to ${p.remote}${p.local === 'relay' || p.remote === 'relay' ? ', through the relay server' : ''})` : '') + '.'; }
   else if (M.lastFrame) cur = 'Relay mode: images about once per second. Direct video is not connected.';
   let verdict;
   if (A.issue && B.issue !== undefined && A.issue) verdict = `Your side: ${A.issue}. That alone can stop direct video. A working relay (TURN) account fixes this.`;
-  else if (B.ok === false) verdict = `Divya's side: ${B.issue}. A working relay (TURN) account fixes this.`;
+  else if (B.ok === false) verdict = `${((M.emp && M.emp.full_name) || 'Employee').split(' ')[0]}'s side: ${B.issue}. A working relay (TURN) account fixes this.`;
   else if (A.ok && B.ok) verdict = 'Both sides can reach a relay server, so direct or relayed video should connect. If it is still not LIVE, tell me the "network:" text shown in the video box.';
-  else verdict = A.ok ? 'Your side is fine. Divya\'s side has not reported yet (her tab needs one reload to run this test).' : 'Could not conclude.';
+  else verdict = A.ok ? 'Your side is fine. the employee\'s side has not reported yet (their tab needs one reload to run this test).' : 'Could not conclude.';
   $('dgBody').className = ''; $('dgBody').innerHTML = `<p><b>Right now:</b> ${esc(cur)}</p><ul style="margin:8px 0;padding-left:18px;line-height:1.7">${A.html}${B.html}</ul><div class="alert ${A.ok && B.ok ? 'warn' : ''}" style="margin:8px 0 0">${esc(verdict)}</div>`;
 };
