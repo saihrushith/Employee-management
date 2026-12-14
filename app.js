@@ -298,6 +298,7 @@ async function renderEmp() {
 
 /* ---- WebRTC (employee = sender, signaling over a private Supabase Realtime channel) ---- */
 function initSignaling() {
+  const gen = E.sigGen = (E.sigGen || 0) + 1;
   E.sig = sb.channel('screen:' + me.id, { config: { private: true, broadcast: { self: false } } });
   E.sig.on('broadcast', { event: 'want' }, ({ payload }) => onWant(payload.from))
     .on('broadcast', { event: 'diag_req' }, async ({ payload }) => {
@@ -314,7 +315,10 @@ function initSignaling() {
       if (payload.to !== me.id) return; const pc = E.pcs.get(payload.from);
       if (pc && pc.remoteDescription) pc.addIceCandidate(payload.c).catch(() => {});
       else { const q = E.ice.get(payload.from) || []; q.push(payload.c); E.ice.set(payload.from, q); }
-    }).subscribe();
+    }).subscribe((st) => {
+      if (!['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(st) || E.sigGen !== gen || E.loggingOut) return;
+      setTimeout(async () => { if (E.sigGen !== gen || E.loggingOut) return; E.sigGen++; const o = E.sig; if (o) { try { await Promise.race([sb.removeChannel(o), new Promise((r) => setTimeout(r, 3000))]); } catch (_) { /* ignore */ } } await rtAuth(); if (!E.loggingOut) initSignaling(); }, 3000); // channel dropped: rebuild it
+    });
 }
 function flushIce(id, pc) { (E.ice.get(id) || []).forEach((c) => pc.addIceCandidate(c).catch(() => {})); E.ice.delete(id); }
 function closeAllPcs() { E.pcs.forEach((pc) => pc.close()); E.pcs.clear(); E.lastWant.clear(); E.frameViewers.clear(); }
@@ -369,7 +373,11 @@ async function startManager() {
 $('mOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 $('mFs').onclick = () => $('player').requestFullscreen && $('player').requestFullscreen();
 
+async function rtAuth() { try { const { data } = await sb.auth.getSession(); if (data.session) sb.realtime.setAuth(data.session.access_token); } catch (_) { /* ignore */ } }   // give Realtime the current login token
+async function dropSig() { M.gen = (M.gen || 0) + 1; const o = M.sig; M.sig = null; if (o) { try { await Promise.race([sb.removeChannel(o), new Promise((r) => setTimeout(r, 3000))]); } catch (_) { /* ignore */ } } }   // wait for the old topic to be left before joining it again
+function rebuildSig() { clearTimeout(M.rb); M.rb = setTimeout(async () => { if (!M.emp) return; await dropSig(); await rtAuth(); watchScreen(); }, 3000); }
 function watchScreen() {
+  const gen = M.gen = (M.gen || 0) + 1; M.sigTry = Date.now();
   M.sig = sb.channel('screen:' + M.emp.id, { config: { private: true, broadcast: { self: false } } });
   M.sig.on('broadcast', { event: 'offer' }, async ({ payload }) => {
     if (payload.to !== M.viewer) return;
@@ -396,12 +404,13 @@ function watchScreen() {
   }).on('broadcast', { event: 'ice' }, ({ payload }) => {
     if (payload.to !== M.viewer) return;
     if (M.pc && M.pc.remoteDescription) M.pc.addIceCandidate(payload.c).catch(() => {}); else M.ice.push(payload.c);
-  }).subscribe((s) => { if (s === 'SUBSCRIBED') want(); });
+  }).subscribe((s) => { if (s === 'SUBSCRIBED') { M.sigTry = 0; want(); } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(s) && M.gen === gen) rebuildSig(); });
 }
 function initWatchLoop() {
   setInterval(() => {
     if (!watching()) return;
     if (M.pc && !M.connected && Date.now() - (M.pc._t || 0) > 20000) { M.pc.close(); M.pc = null; } // stuck: start over
+    if (M.sig && M.sig.state === 'joined') M.badSince = 0; else if (M.sig) { M.badSince = M.badSince || Date.now(); if (Date.now() - M.badSince > 12000) { M.badSince = Date.now(); rebuildSig(); } }   // dropped or stuck joining
     want();
     if (!M.connected && (!M.pc || Date.now() - (M.pc._t || 0) > 4500)) wantFrames(); // direct video not up: ask for relay frames
     if (M.lastFrame && Date.now() - M.lastFrame > 12000) { M.lastFrame = 0; $('mFrame').classList.add('hidden'); $('mCamFrame').classList.add('hidden'); if (!M.connected) setLive(false); }
@@ -412,7 +421,7 @@ function initWatchLoop() {
 const watching = () => M.tab === 'live' && !document.hidden;
 async function selectEmp(id) {
   const e = M.emps.find((x) => x.id === id); if (!e || e.id === M.emp.id) return;
-  stopWatch(); if (M.sig) { sb.removeChannel(M.sig); M.sig = null; }
+  stopWatch(); await dropSig();
   M.emp = e; M.pres = M.att = null; M.breaks = []; M.feed = []; M.log = [];
   try { localStorage.setItem('selEmp', id); } catch (_) { /* ignore */ }
   watchScreen(); await refreshLive(); if (M.tab !== 'live') loadTab(M.tab);
