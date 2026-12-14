@@ -280,6 +280,8 @@
       const main = faces.reduce((a, b) => (b.detection.box.area > a.detection.box.area ? b : a));
       yaw = AttnCore.yawRatio(main.landmarks.positions); obs = AttnCore.classifyFace(main.landmarks.positions);
     }
+    // head down (writing, reading a book): no face but the screen is in use -> not "away". Capped so a camera pointed at the ceiling cannot hide.
+    if (obs === 'none' && luma >= 14 && E.lastAct && now - E.lastAct < (CFG.idleMs || 300000)) { AT.downSince = AT.downSince || now; obs = (now - AT.downSince > (window.__downMax || 600) * 1000) ? 'none' : 'down'; } else AT.downSince = 0;
     AT.info = { obs, faces: faces.length, luma: Math.round(luma), diff: diff == null ? null : +diff.toFixed(3), yaw: yaw == null ? null : +yaw.toFixed(2), at: now };
     if (AT.lf.step(diff != null && diff < 0.05, now)) flag('camera_frozen', 'Camera image has not changed for a long time (photo or video loop?)', true);
     if (AT.lm.step(faces.length >= 2, now)) flag('multiple_faces', faces.length + ' faces in view', true);

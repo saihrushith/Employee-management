@@ -97,3 +97,13 @@ test('slow sampling (every 5 s on a weak computer) still detects away, and does 
   for (let i = 0; i < 40; i++) { if (s2.step(i % 2 ? 'none' : 'front', t).changed) changed++; t += 5000; }
   assert.equal(changed, 0);
 });
+
+test('head down while working is never "away"; away still clears when she is present again', () => {
+  const sm = A.makeAttention({ away: 15, look: 20 });
+  for (let t = 0; t < 120000; t += 2000) sm.step('down', t);
+  assert.equal(sm.state, 'ok');
+  for (let t = 120000; t < 160000; t += 2000) sm.step('none', t);
+  assert.equal(sm.state, 'away');
+  sm.step('down', 162000); sm.step('down', 164000);
+  assert.equal(sm.state, 'ok', 'working with the head down counts as present');
+});

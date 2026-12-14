@@ -64,7 +64,8 @@
         const away = aw.length >= need(aMs) && now - aw[0].t >= aMs * 0.6 && frac(aw, (s) => s.o === 'none') >= 0.85;
         const look = lw.length >= need(lMs) && now - lw[0].t >= lMs * 0.6 && frac(lw, (s) => s.o !== 'front') >= 0.85 && frac(lw, (s) => s.o === 'side') >= 0.3;
         const n = buf.length;
-        const back = n >= 2 && buf[n - 1].o === 'front' && buf[n - 2].o === 'front';
+        const present = (o) => o === 'front' || o === 'down';   // 'down' = head down while working: counts as present
+        const back = n >= 2 && present(buf[n - 1].o) && present(buf[n - 2].o);
         const prev = state;
         if (state === 'ok') { if (away) state = 'away'; else if (look) state = 'looking_away'; }
         else if (back) state = 'ok';
